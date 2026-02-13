@@ -1269,9 +1269,9 @@ const Game = window.Game;
 // PART 3 will add: evolution, clicking, upgrades, generators, research, prestige, admin panel, music, save/load, etc.
 </script>
 <script>
-/* ============================
-   PART 3: GAME LOGIC
-   ============================ */
+/* ===========================================
+   PART 3+4: CORE GAME + EXPANSION SYSTEMS
+   =========================================== */
 
 (function() {
   const Game = window.Game || (window.Game = {});
@@ -1320,12 +1320,25 @@ const Game = window.Game;
     evolutionTier: 1,
     generators: {},
     upgradesBought: {},
-    research: {},
+    achievementsUnlocked: {},
     musicMode: Game.musicMode || "cosmic",
-    isAdmin: Game.isAdmin || false
+    isAdmin: Game.isAdmin || false,
+    boss: {
+      active: false,
+      hp: 0,
+      maxHp: 0,
+      rewardMult: 0,
+      name: ""
+    },
+    inventory: [],
+    skills: {},
+    secretCodesUsed: {}
   };
 
-  // Evolution thresholds
+  // Expose for debugging if you want
+  Game._state = state;
+
+  // ---------- EVOLUTION TIERS ----------
   const EVOLUTION_TIERS = [
     { tier: 1, name: "Tier 1 — Crumb", requirement: 0 },
     { tier: 2, name: "Tier 2 — Basic Cookie", requirement: 100 },
@@ -1337,52 +1350,75 @@ const Game = window.Game;
     { tier: 8, name: "Tier 8 — Omega Cookie", requirement: 100000000 }
   ];
 
-  // ---------- GENERATORS ----------
+  // ---------- GENERATORS (BUILDINGS) ----------
   const GENERATORS = [
     {
-      id: "bot",
-      name: "Click Bot",
-      desc: "Autonomous cookie tapper.",
-      baseCost: 50,
-      baseCps: 1
+      id: "cursor",
+      name: "Cursor",
+      desc: "A basic auto-clicker.",
+      baseCost: 15,
+      baseCps: 0.1,
+      icon: "🖱️"
+    },
+    {
+      id: "grandma",
+      name: "Grandma",
+      desc: "Bakes cookies with love.",
+      baseCost: 100,
+      baseCps: 1,
+      icon: "👵"
+    },
+    {
+      id: "farm",
+      name: "Cookie Farm",
+      desc: "Grows cookie plants.",
+      baseCost: 1100,
+      baseCps: 8,
+      icon: "🌾"
     },
     {
       id: "factory",
-      name: "Nano Factory",
-      desc: "Mass-produces neo‑cookies.",
-      baseCost: 500,
-      baseCps: 8
+      name: "Factory",
+      desc: "Mass-produces cookies.",
+      baseCost: 13000,
+      baseCps: 47,
+      icon: "🏭"
     },
     {
       id: "portal",
       name: "Cosmic Portal",
-      desc: "Summons cookies from parallel bakeries.",
-      baseCost: 5000,
-      baseCps: 60
+      desc: "Pulls cookies from other realities.",
+      baseCost: 50000,
+      baseCps: 260,
+      icon: "🌀"
     },
     {
       id: "lab",
       name: "Quantum Lab",
-      desc: "Researches cookie‑reality optimizations.",
-      baseCost: 50000,
-      baseCps: 400
+      desc: "Optimizes cookie physics.",
+      baseCost: 200000,
+      baseCps: 1400,
+      icon: "🔬"
     },
     {
       id: "core",
       name: "Omega Core",
-      desc: "A singularity that emits pure cookie energy.",
-      baseCost: 500000,
-      baseCps: 3000
+      desc: "A singularity of cookie energy.",
+      baseCost: 1000000,
+      baseCps: 7800,
+      icon: "⚛️"
     }
   ];
 
-  // ---------- UPGRADES ----------
+  // ---------- UPGRADES (WITH ICONS / RARITY) ----------
   const UPGRADES = [
     {
       id: "click1",
       name: "Reinforced Dough",
       desc: "+1 cookie per click.",
       cost: 50,
+      rarity: "common",
+      icon: "🥖",
       apply: () => { state.cookiesPerClickBonus += 1; }
     },
     {
@@ -1390,13 +1426,26 @@ const Game = window.Game;
       name: "Cyber Cursor",
       desc: "+5 cookies per click.",
       cost: 500,
+      rarity: "rare",
+      icon: "🖱️",
       apply: () => { state.cookiesPerClickBonus += 5; }
+    },
+    {
+      id: "click3",
+      name: "Quantum Tap",
+      desc: "+25 cookies per click.",
+      cost: 5000,
+      rarity: "epic",
+      icon: "⚡",
+      apply: () => { state.cookiesPerClickBonus += 25; }
     },
     {
       id: "combo1",
       name: "Combo Stabilizer",
       desc: "Combo decays slower.",
       cost: 1000,
+      rarity: "rare",
+      icon: "📈",
       apply: () => { state.comboMax = 150; }
     },
     {
@@ -1404,20 +1453,75 @@ const Game = window.Game;
       name: "Neon Efficiency",
       desc: "+20% generator output.",
       cost: 5000,
-      apply: () => { state.prestigeMultiplier += 0.2; }
+      rarity: "rare",
+      icon: "💡",
+      apply: () => { state.prestigeMultiplier += 0.2; recalcCps(); }
     },
     {
       id: "evoBoost",
       name: "Evolution Catalyst",
       desc: "Evolution thresholds -25%.",
       cost: 20000,
-      apply: () => { EVOLUTION_TIERS.forEach(t => t.requirement = Math.floor(t.requirement * 0.75)); }
+      rarity: "epic",
+      icon: "🧬",
+      apply: () => {
+        EVOLUTION_TIERS.forEach(t => t.requirement = Math.floor(t.requirement * 0.75));
+      }
+    },
+    {
+      id: "grandma1",
+      name: "Steel Rolling Pins",
+      desc: "Grandmas bake 2x faster.",
+      cost: 5000,
+      rarity: "rare",
+      icon: "🥐",
+      apply: () => {
+        const g = getGeneratorState("grandma");
+        g.mult = (g.mult || 1) * 2;
+        recalcCps();
+      }
+    },
+    {
+      id: "portal1",
+      name: "Stabilized Wormholes",
+      desc: "Portals produce 2x cookies.",
+      cost: 50000,
+      rarity: "epic",
+      icon: "🌀",
+      apply: () => {
+        const g = getGeneratorState("portal");
+        g.mult = (g.mult || 1) * 2;
+        recalcCps();
+      }
+    },
+    {
+      id: "core1",
+      name: "Omega Overclock",
+      desc: "Omega Core output +50%.",
+      cost: 250000,
+      rarity: "legendary",
+      icon: "🔥",
+      apply: () => {
+        const g = getGeneratorState("core");
+        g.mult = (g.mult || 1) * 1.5;
+        recalcCps();
+      }
     }
+  ];
+
+  // ---------- ACHIEVEMENTS ----------
+  const ACHIEVEMENTS = [
+    { id: "cookies_1k",   name: "First Batch",      desc: "Bake 1,000 cookies.",       icon: "🥠", condition: s => s.totalCookies >= 1_000 },
+    { id: "cookies_100k", name: "Serious Baker",    desc: "Bake 100,000 cookies.",     icon: "🍪", condition: s => s.totalCookies >= 100_000 },
+    { id: "cookies_10m",  name: "Cookie Tycoon",    desc: "Bake 10,000,000 cookies.",  icon: "🏰", condition: s => s.totalCookies >= 10_000_000 },
+    { id: "clicks_combo", name: "Combo Wizard",     desc: "Reach combo x2.5.",         icon: "✨", condition: s => s.combo >= 2.5 },
+    { id: "gen_10",       name: "Industrialist",    desc: "Own 10 factories.",         icon: "🏭", condition: s => getGeneratorState("factory").count >= 10 },
+    { id: "prestige_1",   name: "Ascendant",        desc: "Prestige at least once.",   icon: "🌌", condition: s => s.prestige >= 1 },
+    { id: "boss_1",       name: "Boss Breaker",     desc: "Defeat a cosmic boss.",     icon: "💀", condition: s => s._bossesDefeated >= 1 }
   ];
 
   // ---------- SIMPLE MUSIC SYSTEM ----------
   let audioCtx = null;
-  let currentOsc = null;
   let musicInterval = null;
 
   function initAudio() {
@@ -1434,43 +1538,36 @@ const Game = window.Game;
       clearInterval(musicInterval);
       musicInterval = null;
     }
-    if (currentOsc) {
-      currentOsc.stop();
-      currentOsc.disconnect();
-      currentOsc = null;
+  }
+
+  function playPattern(type) {
+    if (!audioCtx) return;
+    stopMusic();
+    if (type === "cosmic") {
+      musicInterval = setInterval(() => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = 120 + Math.random() * 40;
+        gain.gain.value = 0.02;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 1.5);
+      }, 2000);
+    } else if (type === "synthwave") {
+      musicInterval = setInterval(() => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "square";
+        osc.frequency.value = 80 + Math.random() * 40;
+        gain.gain.value = 0.03;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.4);
+      }, 600);
     }
-  }
-
-  function playCosmicAmbient() {
-    if (!audioCtx) return;
-    stopMusic();
-    musicInterval = setInterval(() => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = "sine";
-      osc.frequency.value = 120 + Math.random() * 40;
-      gain.gain.value = 0.02;
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 1.5);
-    }, 2000);
-  }
-
-  function playSynthwave() {
-    if (!audioCtx) return;
-    stopMusic();
-    musicInterval = setInterval(() => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = "square";
-      osc.frequency.value = 80 + Math.random() * 40;
-      gain.gain.value = 0.03;
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.4);
-    }, 600);
   }
 
   function updateMusicMode(mode) {
@@ -1480,9 +1577,8 @@ const Game = window.Game;
       "Music: " + (mode === "cosmic" ? "Cosmic Ambient" : mode === "synthwave" ? "Synthwave" : "Off");
     if (!audioCtx && mode !== "off") initAudio();
     if (!audioCtx) return;
-    if (mode === "cosmic") playCosmicAmbient();
-    else if (mode === "synthwave") playSynthwave();
-    else stopMusic();
+    if (mode === "off") stopMusic();
+    else playPattern(mode);
   }
 
   // ---------- EVOLUTION ----------
@@ -1495,7 +1591,8 @@ const Game = window.Game;
     }
     if (newTier !== state.evolutionTier) {
       state.evolutionTier = newTier;
-      evolutionLabelEl.textContent = EVOLUTION_TIERS.find(t => t.tier === newTier).name;
+      const tierObj = EVOLUTION_TIERS.find(t => t.tier === newTier);
+      if (tierObj) evolutionLabelEl.textContent = tierObj.name;
       evoAuras.forEach((el, idx) => {
         el.classList.toggle("visible", idx + 1 === newTier);
       });
@@ -1534,15 +1631,25 @@ const Game = window.Game;
     state.cookies += gain;
     state.totalCookies += gain;
 
+    // If boss active, deal damage
+    if (state.boss.active) {
+      const dmg = Math.max(1, Math.floor(gain));
+      state.boss.hp = Math.max(0, state.boss.hp - dmg);
+      if (state.boss.hp <= 0) {
+        finishBossFight(true);
+      }
+    }
+
     spawnFloatingText("+" + Math.round(gain), e.clientX, e.clientY);
     updateEvolutionTier();
     updateStatsUI();
+    checkAchievements();
   }
 
   // ---------- GENERATORS & CPS ----------
   function getGeneratorState(id) {
     if (!state.generators[id]) {
-      state.generators[id] = { count: 0, level: 1 };
+      state.generators[id] = { count: 0, level: 1, mult: 1 };
     }
     return state.generators[id];
   }
@@ -1552,7 +1659,7 @@ const Game = window.Game;
   }
 
   function getGeneratorCps(gen, gState) {
-    return gen.baseCps * gState.count * state.prestigeMultiplier;
+    return gen.baseCps * gState.count * (gState.mult || 1) * state.prestigeMultiplier;
   }
 
   function recalcCps() {
@@ -1577,8 +1684,10 @@ const Game = window.Game;
       state.combo = 1;
     }
 
+    // Boss soft timer (if you want to add later)
     updateEvolutionTier();
     updateStatsUI();
+    checkAchievements();
   }
 
   // ---------- UI RENDER ----------
@@ -1599,15 +1708,19 @@ const Game = window.Game;
       const el = document.createElement("div");
       el.className = "upgrade" + (bought ? " disabled" : "");
       el.dataset.id = up.id;
+      el.dataset.rarity = up.rarity || "common";
 
       el.innerHTML = `
         <div class="upgrade-left">
-          <div class="upgrade-name">${up.name}</div>
+          <div class="upgrade-name">
+            <span class="upgrade-icon">${up.icon || "★"}</span>
+            ${up.name}
+          </div>
           <div class="upgrade-desc">${up.desc}</div>
         </div>
         <div class="upgrade-right">
           <div class="upgrade-cost">${up.cost.toLocaleString()} cookies</div>
-          <div class="upgrade-meta">${bought ? "Purchased" : "Available"}</div>
+          <div class="upgrade-meta">${bought ? "Purchased" : (up.rarity || "common")}</div>
         </div>
       `;
 
@@ -1620,6 +1733,7 @@ const Game = window.Game;
             recalcCps();
             updateStatsUI();
             renderUpgrades();
+            saveGame();
           }
         });
       }
@@ -1644,12 +1758,17 @@ const Game = window.Game;
 
       el.innerHTML = `
         <div class="generator-left">
-          <div class="generator-name">${gen.name}</div>
+          <div class="generator-name">
+            <span class="generator-icon">${gen.icon || "■"}</span>
+            ${gen.name}
+          </div>
           <div class="generator-desc">${gen.desc}</div>
         </div>
         <div class="generator-right">
           <div class="generator-cost">${cost.toLocaleString()} cookies</div>
-          <div class="generator-meta">${gState.count} owned — ${getGeneratorCps(gen, gState).toFixed(1)} cps</div>
+          <div class="generator-meta">
+            ${gState.count} owned — ${getGeneratorCps(gen, gState).toFixed(1)} cps
+          </div>
         </div>
       `;
 
@@ -1662,6 +1781,7 @@ const Game = window.Game;
           recalcCps();
           updateStatsUI();
           renderGeneratorsTab();
+          saveGame();
         }
       });
 
@@ -1673,15 +1793,65 @@ const Game = window.Game;
     rightContent.innerHTML = "";
     const title = document.createElement("div");
     title.className = "section-title";
-    title.textContent = "Research Lab";
+    title.textContent = "Research Lab / Skill Tree";
     rightContent.appendChild(title);
 
     const info = document.createElement("div");
     info.style.fontSize = "11px";
     info.style.opacity = "0.85";
-    info.textContent =
-      "Research unlocks passive boosts and evolution tweaks. (Prototype: more systems can be added here.)";
+    info.innerHTML =
+      "Prototype skill tree: unlock passive bonuses using your progress. (You can expand this later.)";
     rightContent.appendChild(info);
+
+    const skills = [
+      { id: "skill_click", name: "Click Mastery", desc: "+10% click power.", icon: "🖱️", apply: () => { state.cookiesPerClickBase *= 1.1; } },
+      { id: "skill_cps",   name: "Factory Mastery", desc: "+10% CPS.", icon: "🏭", apply: () => { state.prestigeMultiplier *= 1.1; recalcCps(); } },
+      { id: "skill_combo", name: "Combo Mastery", desc: "Combo charges faster.", icon: "⚡", apply: () => { state.comboMax += 50; } }
+    ];
+
+    const list = document.createElement("div");
+    list.style.marginTop = "6px";
+    list.style.display = "flex";
+    list.style.flexDirection = "column";
+    list.style.gap = "4px";
+
+    skills.forEach(sk => {
+      const unlocked = !!state.skills[sk.id];
+      const row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.justifyContent = "space-between";
+      row.style.alignItems = "center";
+      row.style.padding = "4px 6px";
+      row.style.borderRadius = "6px";
+      row.style.background = "rgba(0, 188, 212, 0.12)";
+      row.style.fontSize = "11px";
+      row.style.cursor = unlocked ? "default" : "pointer";
+      row.style.opacity = unlocked ? "0.5" : "1";
+
+      row.innerHTML = `
+        <div>
+          <b>${sk.icon} ${sk.name}</b><br/>
+          <span style="opacity:0.8;">${sk.desc}</span>
+        </div>
+        <div>${unlocked ? "Unlocked" : "Unlock"}</div>
+      `;
+
+      if (!unlocked) {
+        row.addEventListener("click", () => {
+          // Simple condition: total cookies threshold
+          if (state.totalCookies < 10000) return;
+          state.skills[sk.id] = true;
+          sk.apply();
+          renderResearchTab();
+          updateStatsUI();
+          saveGame();
+        });
+      }
+
+      list.appendChild(row);
+    });
+
+    rightContent.appendChild(list);
   }
 
   function renderPrestigeTab() {
@@ -1731,6 +1901,199 @@ const Game = window.Game;
     rightContent.appendChild(btn);
   }
 
+  // ---------- ACHIEVEMENTS UI ----------
+  let achievementToastTimeout = null;
+
+  function showAchievementToast(ach) {
+    let toast = document.getElementById("achievement-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "achievement-toast";
+      toast.style.position = "fixed";
+      toast.style.right = "16px";
+      toast.style.bottom = "16px";
+      toast.style.padding = "8px 12px";
+      toast.style.borderRadius = "8px";
+      toast.style.background = "rgba(0,0,0,0.85)";
+      toast.style.color = "#fff";
+      toast.style.fontSize = "12px";
+      toast.style.boxShadow = "0 0 12px rgba(0,0,0,0.6)";
+      toast.style.zIndex = "99999";
+      document.body.appendChild(toast);
+    }
+    toast.innerHTML = `<b>${ach.icon} Achievement Unlocked!</b><br/>${ach.name} — ${ach.desc}`;
+    toast.style.opacity = "1";
+    if (achievementToastTimeout) clearTimeout(achievementToastTimeout);
+    achievementToastTimeout = setTimeout(() => {
+      toast.style.opacity = "0";
+    }, 3000);
+  }
+
+  function checkAchievements() {
+    for (const ach of ACHIEVEMENTS) {
+      if (state.achievementsUnlocked[ach.id]) continue;
+      if (ach.condition(state)) {
+        state.achievementsUnlocked[ach.id] = true;
+        state._bossesDefeated = state._bossesDefeated || 0;
+        showAchievementToast(ach);
+        saveGame();
+      }
+    }
+  }
+
+  function renderAchievementsTab() {
+    rightContent.innerHTML = "";
+    const title = document.createElement("div");
+    title.className = "section-title";
+    title.textContent = "Achievements";
+    rightContent.appendChild(title);
+
+    const list = document.createElement("div");
+    list.style.marginTop = "6px";
+    list.style.display = "flex";
+    list.style.flexDirection = "column";
+    list.style.gap = "4px";
+
+    ACHIEVEMENTS.forEach(ach => {
+      const unlocked = !!state.achievementsUnlocked[ach.id];
+      const row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.justifyContent = "space-between";
+      row.style.alignItems = "center";
+      row.style.padding = "4px 6px";
+      row.style.borderRadius = "6px";
+      row.style.background = unlocked ? "rgba(76, 175, 80, 0.2)" : "rgba(255, 255, 255, 0.05)";
+      row.style.fontSize = "11px";
+      row.style.opacity = unlocked ? "1" : "0.5";
+
+      row.innerHTML = `
+        <div>
+          <b>${ach.icon} ${ach.name}</b><br/>
+          <span style="opacity:0.8;">${ach.desc}</span>
+        </div>
+        <div>${unlocked ? "Unlocked" : "Locked"}</div>
+      `;
+
+      list.appendChild(row);
+    });
+
+    rightContent.appendChild(list);
+  }
+
+  // ---------- BOSS FIGHTS ----------
+  function startBossFight() {
+    if (state.boss.active) return;
+    const hp = Math.max(1000, Math.floor(state.totalCookies * 0.1));
+    state.boss.active = true;
+    state.boss.maxHp = hp;
+    state.boss.hp = hp;
+    state.boss.rewardMult = 0.5 + Math.random() * 0.5;
+    state.boss.name = "Cosmic Dough Titan";
+
+    showBossOverlay();
+  }
+
+  function finishBossFight(victory) {
+    if (!state.boss.active) return;
+    if (victory) {
+      const mult = 1 + state.boss.rewardMult;
+      state.prestigeMultiplier *= mult;
+      state._bossesDefeated = (state._bossesDefeated || 0) + 1;
+      checkAchievements();
+    }
+    state.boss.active = false;
+    hideBossOverlay();
+    recalcCps();
+    updateStatsUI();
+    saveGame();
+  }
+
+  function showBossOverlay() {
+    let overlay = document.getElementById("boss-overlay");
+    if (!overlay) {
+      overlay = document.createElement("div");
+      overlay.id = "boss-overlay";
+      overlay.style.position = "fixed";
+      overlay.style.inset = "0";
+      overlay.style.background = "rgba(0,0,0,0.8)";
+      overlay.style.display = "flex";
+      overlay.style.flexDirection = "column";
+      overlay.style.alignItems = "center";
+      overlay.style.justifyContent = "center";
+      overlay.style.zIndex = "9999";
+      overlay.style.color = "#fff";
+      overlay.style.fontFamily = "system-ui, sans-serif";
+      document.body.appendChild(overlay);
+    }
+    overlay.innerHTML = `
+      <div style="text-align:center; max-width:320px;">
+        <div style="font-size:18px; margin-bottom:6px;">${state.boss.name}</div>
+        <div style="font-size:12px; opacity:0.8; margin-bottom:10px;">
+          Click the cookie to damage the boss! Defeat it to gain a permanent CPS multiplier.
+        </div>
+        <div style="width:100%; height:12px; border-radius:999px; background:rgba(255,255,255,0.1); overflow:hidden; margin-bottom:6px;">
+          <div id="boss-hp-bar" style="height:100%; width:100%; background:linear-gradient(90deg,#f44336,#ffeb3b);"></div>
+        </div>
+        <div id="boss-hp-text" style="font-size:11px;"></div>
+        <button id="boss-flee-btn" style="margin-top:10px; padding:4px 10px; border-radius:999px; border:1px solid rgba(255,255,255,0.4); background:rgba(0,0,0,0.6); color:#fff; font-size:11px; cursor:pointer;">
+          Flee (no reward)
+        </button>
+      </div>
+    `;
+    const fleeBtn = document.getElementById("boss-flee-btn");
+    fleeBtn.onclick = () => finishBossFight(false);
+    updateBossOverlay();
+  }
+
+  function hideBossOverlay() {
+    const overlay = document.getElementById("boss-overlay");
+    if (overlay) overlay.remove();
+  }
+
+  function updateBossOverlay() {
+    if (!state.boss.active) return;
+    const bar = document.getElementById("boss-hp-bar");
+    const txt = document.getElementById("boss-hp-text");
+    if (!bar || !txt) return;
+    const pct = (state.boss.hp / state.boss.maxHp) * 100;
+    bar.style.width = Math.max(0, Math.min(100, pct)) + "%";
+    txt.textContent = `${Math.floor(state.boss.hp).toLocaleString()} / ${Math.floor(state.boss.maxHp).toLocaleString()} HP`;
+  }
+
+  // Update boss overlay every frame-ish
+  setInterval(updateBossOverlay, 100);
+
+  // ---------- SECRET CODES ----------
+  const SECRET_CODES = {
+    "COOKIESTORM": state => {
+      state.cookies += 1_000_000;
+      state.totalCookies += 1_000_000;
+    },
+    "NEOBAKER": state => {
+      state.cookiesPerClickBonus += 50;
+    },
+    "BOSSTIME": state => {
+      startBossFight();
+    }
+  };
+
+  function promptSecretCode() {
+    const code = prompt("Enter secret code:");
+    if (!code) return;
+    const key = code.trim().toUpperCase();
+    if (SECRET_CODES[key] && !state.secretCodesUsed[key]) {
+      SECRET_CODES[key](state);
+      state.secretCodesUsed[key] = true;
+      recalcCps();
+      updateStatsUI();
+      saveGame();
+      alert("Secret code accepted.");
+    } else {
+      alert("Invalid or already used code.");
+    }
+  }
+
+  // ---------- ADMIN TAB ----------
   function renderAdminTab() {
     rightContent.innerHTML = "";
     const title = document.createElement("div");
@@ -1741,10 +2104,8 @@ const Game = window.Game;
     const info = document.createElement("div");
     info.style.fontSize = "11px";
     info.style.opacity = "0.85";
-    info.innerHTML = `
-      You have accessed the <b>Omega Bakery Core</b>.<br/>
-      Use with care — reality may fracture.
-    `;
+    info.innerHTML =
+      "Omega Bakery Core controls. Use with care — reality may fracture.";
     rightContent.appendChild(info);
 
     const controls = document.createElement("div");
@@ -1818,6 +2179,14 @@ const Game = window.Game;
       saveGame();
     }));
 
+    controls.appendChild(makeBtn("Start Boss Fight", () => {
+      startBossFight();
+    }));
+
+    controls.appendChild(makeBtn("Enter Secret Code", () => {
+      promptSecretCode();
+    }));
+
     rightContent.appendChild(controls);
   }
 
@@ -1830,6 +2199,7 @@ const Game = window.Game;
     else if (tabId === "research") renderResearchTab();
     else if (tabId === "prestige") renderPrestigeTab();
     else if (tabId === "admin") renderAdminTab();
+    else if (tabId === "achievements") renderAchievementsTab();
   }
 
   tabButtons.forEach(btn => {
@@ -1838,8 +2208,21 @@ const Game = window.Game;
     });
   });
 
+  // Add Achievements tab button dynamically
+  (function addAchievementsTabButton() {
+    const rightTabs = document.getElementById("right-tabs");
+    if (!rightTabs) return;
+    const btn = document.createElement("button");
+    btn.className = "tab-btn";
+    btn.dataset.tab = "achievements";
+    btn.textContent = "Achievements";
+    rightTabs.insertBefore(btn, rightTabs.lastElementChild); // before Admin
+    tabButtons.push(btn);
+    btn.addEventListener("click", () => setActiveTab("achievements"));
+  })();
+
   // ---------- SAVE / LOAD ----------
-  const SAVE_KEY = "cookie_clicker_2_evolution_protocol";
+  const SAVE_KEY = "cookie_clicker_2_evolution_protocol_v2";
 
   function saveGame() {
     try {
@@ -1852,7 +2235,11 @@ const Game = window.Game;
         prestigeMultiplier: state.prestigeMultiplier,
         generators: state.generators,
         upgradesBought: state.upgradesBought,
-        musicMode: state.musicMode
+        achievementsUnlocked: state.achievementsUnlocked,
+        musicMode: state.musicMode,
+        skills: state.skills,
+        secretCodesUsed: state.secretCodesUsed,
+        bossesDefeated: state._bossesDefeated || 0
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
     } catch (e) {
@@ -1874,7 +2261,11 @@ const Game = window.Game;
         prestigeMultiplier: data.prestigeMultiplier || 1,
         generators: data.generators || {},
         upgradesBought: data.upgradesBought || {},
-        musicMode: data.musicMode || "cosmic"
+        achievementsUnlocked: data.achievementsUnlocked || {},
+        musicMode: data.musicMode || "cosmic",
+        skills: data.skills || {},
+        secretCodesUsed: data.secretCodesUsed || {},
+        _bossesDefeated: data.bossesDefeated || 0
       });
       Game.musicMode = state.musicMode;
     } catch (e) {
@@ -1895,7 +2286,6 @@ const Game = window.Game;
 
   // ---------- INIT ----------
   Game.initGame = function() {
-    // Admin from login
     state.isAdmin = Game.isAdmin;
     if (state.isAdmin) {
       adminTab.style.display = "inline-block";
@@ -1911,16 +2301,10 @@ const Game = window.Game;
 
     cookieEl.addEventListener("click", handleCookieClick);
 
-    // Start loop
     lastFrameTime = performance.now();
     requestAnimationFrame(loop);
 
-    // Save periodically
     setInterval(saveGame, 15000);
   };
 })();
 </script>
-
-
-
-
